@@ -1,0 +1,356 @@
+export const DETERMINISTIC_INIT_SCRIPT = `
+(() => {
+  if (window.__STUDIO_INSTALLED__) return;
+  window.__STUDIO_INSTALLED__ = true;
+
+  const nativeSetTimeout = window.setTimeout.bind(window);
+  const nativeClearTimeout = window.clearTimeout.bind(window);
+  const nativeSetInterval = window.setInterval.bind(window);
+  const nativeClearInterval = window.clearInterval.bind(window);
+  const nativeRAF = window.requestAnimationFrame.bind(window);
+  const nativeCAF = window.cancelAnimationFrame.bind(window);
+  const nativePerfNow = performance.now.bind(performance);
+  const nativeDateNow = Date.now.bind(Date);
+  const originEpoch = nativeDateNow();
+
+  let virtualTimeMs = 0;
+  let nextTimerId = 1;
+  let nextRafId = 1;
+
+  // Min-priority queue style array of scheduled timers
+  const timers = new Map();
+  let rafQueue = new Map();
+
+  // Track start virtual time for dynamically spawned CSS/WAAPI animations
+  const animStartTimes = new WeakMap();
+
+  performance.now = function () {
+    return virtualTimeMs;
+  };
+
+  Date.now = function () {
+    return originEpoch + Math.floor(virtualTimeMs);
+  };
+
+  window.setTimeout = function (fn, delay = 0, ...args) {
+    if (typeof fn !== 'function') return 0;
+    const id = nextTimerId++;
+    const safeDelay = Math.max(0, Number(delay) || 0);
+    timers.set(id, {
+      id,
+      fn,
+      args,
+      triggerAt: virtualTimeMs + safeDelay,
+      interval: null
+    });
+    return id;
+  };
+
+  window.clearTimeout = function (id) {
+    timers.delete(id);
+  };
+
+  window.setInterval = function (fn, delay = 0, ...args) {
+    if (typeof fn !== 'function') return 0;
+    const id = nextTimerId++;
+    const safeDelay = Math.max(1, Number(delay) || 1);
+    timers.set(id, {
+      id,
+      fn,
+      args,
+      triggerAt: virtualTimeMs + safeDelay,
+      interval: safeDelay
+    });
+    return id;
+  };
+
+  window.clearInterval = function (id) {
+    timers.delete(id);
+  };
+
+  window.requestAnimationFrame = function (cb) {
+    if (typeof cb !== 'function') return 0;
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+
+  window.cancelAnimationFrame = function (id) {
+    rafQueue.delete(id);
+  };
+
+  function flushTimersUntil(targetMs) {
+    let guard = 0;
+    while (guard < 5000) {
+      guard++;
+      let earliest = null;
+      for (const task of timers.values()) {
+        if (task.triggerAt <= targetMs) {
+          if (!earliest || task.triggerAt < earliest.triggerAt) {
+            earliest = task;
+          }
+        }
+      }
+      if (!earliest) break;
+
+      virtualTimeMs = Math.max(virtualTimeMs, earliest.triggerAt);
+      if (earliest.interval !== null) {
+        earliest.triggerAt += earliest.interval;
+      } else {
+        timers.delete(earliest.id);
+      }
+
+      try {
+        earliest.fn(...earliest.args);
+      } catch (err) {
+        console.error('[Studio Virtual Timer Error]', err);
+      }
+    }
+    virtualTimeMs = Math.max(virtualTimeMs, targetMs);
+  }
+
+  function flushRAFAt(timeMs) {
+    virtualTimeMs = timeMs;
+    const currentBatch = Array.from(rafQueue.values());
+    rafQueue = new Map();
+    for (const cb of currentBatch) {
+      try {
+        cb(timeMs);
+      } catch (err) {
+        console.error('[Studio Virtual rAF Error]', err);
+      }
+    }
+  }
+
+  function syncAnimations(timeMs) {
+    if (typeof document.getAnimations !== 'function') return;
+    const anims = document.getAnimations({ subtree: true });
+    for (const anim of anims) {
+      if (!animStartTimes.has(anim)) {
+        // Animations already existing near t=0 start at 0; dynamically created ones start at current virtual time
+        animStartTimes.set(anim, timeMs === 0 ? 0 : timeMs);
+      }
+      const startOffset = animStartTimes.get(anim) || 0;
+      try {
+        if (anim.playState !== 'paused') {
+          anim.pause();
+        }
+        anim.currentTime = Math.max(0, timeMs - startOffset);
+      } catch (_) {}
+    }
+  }
+
+  function seekDeterministic(targetMs) {
+    const hasController =
+      window.animationController && typeof window.animationController.seek === 'function';
+
+    if (hasController) {
+      virtualTimeMs = targetMs;
+      window.animationController.seek(targetMs / 1000);
+      syncAnimations(targetMs);
+      return;
+    }
+
+    if (targetMs === 0) {
+      flushTimersUntil(0);
+      flushRAFAt(0);
+      flushTimersUntil(0);
+      syncAnimations(0);
+      return;
+    }
+
+    // Step in ~16.6667ms sub-ticks so 24/30 FPS captures advance rAF physics at 60Hz cadence
+    const STEP_MS = 1000 / 60;
+    let cursor = virtualTimeMs;
+    while (cursor < targetMs - 0.001) {
+      cursor = Math.min(targetMs, cursor + STEP_MS);
+      flushTimersUntil(cursor);
+      flushRAFAt(cursor);
+    }
+    flushTimersUntil(targetMs);
+    syncAnimations(targetMs);
+  }
+
+  function waitForRealPaint() {
+    return new Promise((resolve) => {
+      nativeRAF(() => {
+        nativeSetTimeout(resolve, 0);
+      });
+    });
+  }
+
+  window.__STUDIO__ = {
+    nativeSetTimeout,
+    nativeClearTimeout,
+    nativeRAF,
+    nativePerfNow,
+    seekDeterministic,
+    waitForRealPaint,
+    syncAnimations,
+    resetToStart() {
+      virtualTimeMs = 0;
+      if (window.animationController && typeof window.animationController.reset === 'function') {
+        window.animationController.reset();
+      }
+      syncAnimations(0);
+    }
+  };
+})();
+`;
+
+export async function installDeterministicRuntime(page) {
+  await page.addInitScript({ content: DETERMINISTIC_INIT_SCRIPT });
+}
+
+const VIRTUAL_RENDER_URL = 'https://render.studio.local/index.html';
+
+export async function loadHtmlAndWaitForAssets(page, html, { assetTimeoutMs = 15000 } = {}) {
+  const pageErrors = [];
+  const onPageError = (err) => {
+    pageErrors.push(err?.message || String(err));
+  };
+  page.on('pageerror', onPageError);
+
+  // Serve user HTML through a virtual origin so addInitScript always executes cleanly before user scripts
+  await page.route(VIRTUAL_RENDER_URL, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: html
+    });
+  });
+
+  await page.goto(VIRTUAL_RENDER_URL, {
+    waitUntil: 'load',
+    timeout: 30000
+  });
+
+  await page.unroute(VIRTUAL_RENDER_URL);
+
+  // Wait for fonts and images using native timers (so virtual clock doesn't block asset loading)
+  await page.evaluate(async (timeoutMs) => {
+    const delayFn = window.__STUDIO__?.nativeSetTimeout || setTimeout;
+    const withTimeout = (promise, ms) =>
+      Promise.race([
+        promise,
+        new Promise((resolve) => delayFn(resolve, ms))
+      ]);
+
+    const fontPromise = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+
+    const images = Array.from(document.images || []);
+    const imagePromises = images.map((img) => {
+      if (img.complete) {
+        return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve();
+      }
+      return new Promise((resolve) => {
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+    });
+
+    await withTimeout(Promise.all([fontPromise, ...imagePromises]), timeoutMs);
+  }, assetTimeoutMs);
+
+  const diagnostics = await page.evaluate(() => {
+    const imgs = Array.from(document.images || []);
+    const brokenImages = imgs.filter((img) => img.complete && img.naturalWidth === 0).map((img) => img.src);
+    const fontsLoaded = document.fonts ? Array.from(document.fonts).filter((f) => f.status === 'loaded').length : 0;
+
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      imageCount: imgs.length,
+      brokenImageCount: brokenImages.length,
+      fontsLoaded,
+      hasAnimationController: Boolean(
+        window.animationController && typeof window.animationController.seek === 'function'
+      )
+    };
+  });
+
+  return {
+    diagnostics,
+    pageErrors,
+    dispose: () => page.off('pageerror', onPageError)
+  };
+}
+
+export async function detectAnimationDuration(page, fallbackSeconds = 5) {
+  return page.evaluate((fallback) => {
+    if (
+      window.animationController &&
+      typeof window.animationController.duration === 'number' &&
+      Number.isFinite(window.animationController.duration) &&
+      window.animationController.duration > 0
+    ) {
+      return {
+        duration: window.animationController.duration,
+        source: 'animationController',
+        warning: null
+      };
+    }
+
+    if (typeof document.getAnimations === 'function') {
+      const anims = document.getAnimations({ subtree: true });
+      let maxFiniteEndMs = 0;
+      let maxSingleCycleMs = 0;
+      let hasInfinite = false;
+
+      for (const anim of anims) {
+        const timing = anim.effect?.getComputedTiming?.();
+        if (!timing) continue;
+
+        if (Number.isFinite(timing.endTime) && timing.endTime > maxFiniteEndMs) {
+          maxFiniteEndMs = timing.endTime;
+        }
+        if (timing.iterations === Infinity) {
+          hasInfinite = true;
+          const active = Number(timing.duration) || 0;
+          const delay = Number(timing.delay) || 0;
+          if (Number.isFinite(active + delay) && active + delay > maxSingleCycleMs) {
+            maxSingleCycleMs = active + delay;
+          }
+        }
+      }
+
+      if (maxFiniteEndMs > 0) {
+        return {
+          duration: Math.max(0.5, Math.min(120, maxFiniteEndMs / 1000)),
+          source: 'css-animations',
+          warning: null
+        };
+      }
+
+      if (hasInfinite && maxSingleCycleMs > 0) {
+        return {
+          duration: Math.max(0.5, Math.min(120, maxSingleCycleMs / 1000)),
+          source: 'css-infinite-single-cycle',
+          warning: 'Infinite CSS animation detected; captured one full cycle.'
+        };
+      }
+    }
+
+    return {
+      duration: fallback,
+      source: 'fallback',
+      warning: `Could not auto-detect finite duration; using fallback duration (${fallback}s).`
+    };
+  }, fallbackSeconds);
+}
+
+export async function resetAnimationToStart(page, captureMode) {
+  if (captureMode !== 'deterministic') return;
+  await page.evaluate(() => {
+    window.__STUDIO__?.resetToStart();
+  });
+}
+
+export async function seekAnimationToTime(page, timeMs, captureMode) {
+  if (captureMode !== 'deterministic') return;
+  await page.evaluate(async (t) => {
+    window.__STUDIO__.seekDeterministic(t);
+    await window.__STUDIO__.waitForRealPaint();
+  }, timeMs);
+}
