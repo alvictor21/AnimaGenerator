@@ -4,7 +4,7 @@ import { EXPORT_CONFIG, validateExportPayload } from '../config/export.config.js
 import { assertSafeJobId, getJobOutputPath } from '../utils/file-manager.js';
 import { cleanupJobAll } from '../utils/cleanup.js';
 import { checkPlaywrightReady } from '../services/browser.service.js';
-import { resolveFfmpeg } from '../services/video-encoder.service.js';
+import { resolveBestEncoder, resolveFfmpeg } from '../services/video-encoder.service.js';
 import { enqueueExportJob } from '../workers/export.worker.js';
 
 const jobs = new Map();
@@ -28,9 +28,10 @@ export function getJobStore() {
 }
 
 export async function getHealth(req, res) {
-  const [playwrightReady, ffmpeg] = await Promise.all([
+  const [playwrightReady, ffmpeg, encoder] = await Promise.all([
     checkPlaywrightReady(),
-    resolveFfmpeg()
+    resolveFfmpeg(),
+    resolveBestEncoder()
   ]);
 
   res.json({
@@ -40,7 +41,10 @@ export async function getHealth(req, res) {
     capabilities: {
       playwrightReady,
       ffmpegReady: ffmpeg.available,
-      ffmpegSource: ffmpeg.source || null
+      ffmpegSource: ffmpeg.source || null,
+      encoder: encoder.codec,
+      encoderLabel: encoder.label,
+      gpuAccelerated: encoder.isGpu
     },
     limits: {
       maxHtmlBytes: EXPORT_CONFIG.MAX_HTML_BYTES,

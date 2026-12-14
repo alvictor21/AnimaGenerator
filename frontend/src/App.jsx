@@ -22,11 +22,9 @@ export default function App() {
     width: 1920,
     height: 1080,
     fps: 30,
-    durationMode: 'manual',
-    duration: 5,
     fallbackDuration: 5,
     filename: 'animation',
-    captureMode: 'deterministic',
+    captureMode: 'gpu-stream',
     blockExternalNetwork: false
   });
 
@@ -74,18 +72,13 @@ export default function App() {
   };
 
   const handleExport = () => {
-    const durationValue =
-      exportSettings.durationMode === 'manual'
-        ? Number(exportSettings.duration)
-        : Number(exportSettings.fallbackDuration);
-
     startExport({
       html: editorCode,
       width: exportSettings.width,
       height: exportSettings.height,
       fps: exportSettings.fps,
-      durationMode: exportSettings.durationMode,
-      duration: durationValue,
+      durationMode: 'auto',
+      duration: Number(exportSettings.fallbackDuration) || 5,
       filename: exportSettings.filename,
       captureMode: exportSettings.captureMode,
       blockExternalNetwork: exportSettings.blockExternalNetwork

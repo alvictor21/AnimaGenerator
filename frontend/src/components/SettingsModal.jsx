@@ -16,35 +16,23 @@ export default function SettingsModal({ isOpen, settings, health, onChange, onCl
         </div>
 
         <div className="field">
-          <label htmlFor="capture-mode">Timing & Capture Strategy</label>
+          <label htmlFor="capture-mode">Rendering &amp; Capture Mode</label>
           <select
             id="capture-mode"
             value={settings.captureMode}
             onChange={(e) => onChange({ ...settings, captureMode: e.target.value })}
           >
-            <option value="deterministic">Deterministic Virtual Time (Recommended)</option>
-            <option value="realtime">Best-Effort Real-Time Fallback</option>
+            <option value="gpu-stream">GPU Live Stream (Default — fastest, real-time)</option>
+            <option value="deterministic">GPU Deterministic Pipe (frame-accurate, no PNG disk files)</option>
           </select>
           <span className="help-text">
-            Deterministic mode virtualizes clocks, CSS animations, and requestAnimationFrame for frame-accurate output.
+            Chromium uses GPU rasterization where available. GPU Live Stream pipes compositor frames to FFmpeg without saving PNGs. Animations exposing window.renderFrame(t) or animationController.seek() are automatically switched to deterministic capture so each timestamp is rendered correctly.
           </span>
         </div>
 
-        <div className="field">
-          <label htmlFor="fallback-duration">Auto-Detect Fallback Duration (seconds)</label>
-          <input
-            id="fallback-duration"
-            type="number"
-            min="1"
-            max="120"
-            step="0.5"
-            value={settings.fallbackDuration}
-            onChange={(e) => onChange({ ...settings, fallbackDuration: Number(e.target.value) || 5 })}
-          />
-          <span className="help-text">
-            Used when Auto Detect encounters infinite loops or animations without a finite end time.
-          </span>
-        </div>
+        <p className="help-text">
+          Animation length is read from the HTML when declared. If an animation has no detectable finite duration, the exporter uses a five-second fallback and displays a warning.
+        </p>
 
         <label className="checkbox-row">
           <input
@@ -62,14 +50,14 @@ export default function SettingsModal({ isOpen, settings, health, onChange, onCl
             <div className="meta-item">
               <div className="meta-label">Playwright</div>
               <div className="meta-value">
-                {health.capabilities?.playwrightReady ? 'Ready' : 'Unavailable'}
+                {health.capabilities?.playwrightReady ? 'Ready (GPU)' : 'Unavailable'}
               </div>
             </div>
             <div className="meta-item">
-              <div className="meta-label">FFmpeg</div>
+              <div className="meta-label">Video Encoder</div>
               <div className="meta-value">
                 {health.capabilities?.ffmpegReady
-                  ? `Ready (${health.capabilities.ffmpegSource || 'native'})`
+                  ? health.capabilities.encoderLabel || health.capabilities.encoder || 'Ready'
                   : 'Unavailable'}
               </div>
             </div>

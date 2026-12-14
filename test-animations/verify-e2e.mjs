@@ -20,7 +20,8 @@ async function pollUntilDone(jobId, timeoutMs = 90000) {
   throw new Error(`Timed out waiting for job ${jobId}`);
 }
 
-async function exportAndVerify({ file, width, height, fps, durationMode, duration, filename }) {
+async function exportAndVerify({ file, width, height, fps, durationMode, duration, filename, captureMode = 'gpu-stream' }) {
+  const startedAt = Date.now();
   const html = await fs.readFile(path.join(__dirname, file), 'utf8');
   const createRes = await fetch(`${BASE_URL}/export`, {
     method: 'POST',
@@ -33,7 +34,7 @@ async function exportAndVerify({ file, width, height, fps, durationMode, duratio
       durationMode,
       duration,
       filename,
-      captureMode: 'deterministic'
+      captureMode
     })
   });
 
@@ -67,8 +68,11 @@ async function exportAndVerify({ file, width, height, fps, durationMode, duratio
   const probed = await inspectMp4Metadata(tmpMp4);
   await fs.rm(tmpMp4, { force: true });
 
-  console.log(`[E2E PASS] ${file}:`, {
+  console.log(`[E2E PASS] ${file} (${captureMode}):`, {
     jobId: created.jobId,
+    elapsedMs: Date.now() - startedAt,
+    encoder: finalJob.metadata?.encoder,
+    gpu: finalJob.metadata?.isGpuAccelerated,
     disposition: disp,
     bytes: buf.length,
     probed
@@ -145,7 +149,7 @@ async function run() {
     filename: 'controller-60fps'
   });
 
-  // 7. 4K resolution test (1s @ 24fps)
+  // 7. 4K resolution test (1s @ 24fps) with deterministic GPU pipe
   await exportAndVerify({
     file: '01-css-only-scene.html',
     width: 3840,
@@ -153,7 +157,8 @@ async function run() {
     fps: 24,
     durationMode: 'manual',
     duration: 1,
-    filename: 'uhd-4k'
+    filename: 'uhd-4k',
+    captureMode: 'deterministic'
   });
 
   // 8. Cancellation via API

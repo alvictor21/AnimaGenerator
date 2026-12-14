@@ -151,6 +151,15 @@ export const DETERMINISTIC_INIT_SCRIPT = `
       return;
     }
 
+    // Canvas/timeline animations commonly expose a direct frame renderer instead of
+    // relying on requestAnimationFrame. Drive it at each deterministic timestamp.
+    if (typeof window.renderFrame === 'function') {
+      virtualTimeMs = targetMs;
+      window.renderFrame(targetMs / 1000);
+      syncAnimations(targetMs);
+      return;
+    }
+
     if (targetMs === 0) {
       flushTimersUntil(0);
       flushRAFAt(0);
@@ -266,7 +275,8 @@ export async function loadHtmlAndWaitForAssets(page, html, { assetTimeoutMs = 15
       fontsLoaded,
       hasAnimationController: Boolean(
         window.animationController && typeof window.animationController.seek === 'function'
-      )
+      ),
+      hasRenderFrame: typeof window.renderFrame === 'function'
     };
   });
 
@@ -290,6 +300,44 @@ export async function detectAnimationDuration(page, fallbackSeconds = 5) {
         source: 'animationController',
         warning: null
       };
+    }
+
+    const declaredCandidates = [
+      window.ANIMATION_DURATION,
+      document.documentElement?.dataset?.duration,
+      document.body?.dataset?.duration,
+      document.querySelector('meta[name="animation-duration"]')?.getAttribute('content')
+    ];
+    for (const raw of declaredCandidates) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 120) {
+        return {
+          duration: parsed,
+          source: 'html-metadata',
+          warning: null
+        };
+      }
+    }
+
+    // Timeline-based HTML animations (including Claude-style scenes) often use a
+    // JavaScript clock and data attributes rather than finite CSS animations.
+    // Prefer explicit scene end markers over decorative infinite CSS cycles.
+    const timelineEnds = Array.from(document.querySelectorAll('[data-e], [data-z]'))
+      .flatMap((element) => ['data-e', 'data-z'].map((name) => Number(element.getAttribute(name))))
+      .filter((value) => Number.isFinite(value) && value >= 0.5 && value <= 120);
+    if (timelineEnds.length) {
+      return { duration: Math.max(...timelineEnds), source: 'scene-timeline', warning: null };
+    }
+
+    // Common standalone motion-graphic convention: const TOTAL = seconds.
+    // Only use explicit duration-like identifiers to avoid mistaking arbitrary numbers for duration.
+    const inlineScripts = Array.from(document.scripts).map((script) => script.textContent || '').join('\n');
+    const totalMatch = inlineScripts.match(/\\b(?:const|let|var)\\s+(?:TOTAL|DURATION|ANIMATION_DURATION)\\s*=\\s*(\\d+(?:\\.\\d+)?)/i);
+    if (totalMatch) {
+      const duration = Number(totalMatch[1]);
+      if (Number.isFinite(duration) && duration >= 0.5 && duration <= 120) {
+        return { duration, source: 'script-duration-constant', warning: null };
+      }
     }
 
     if (typeof document.getAnimations === 'function') {
@@ -335,7 +383,7 @@ export async function detectAnimationDuration(page, fallbackSeconds = 5) {
     return {
       duration: fallback,
       source: 'fallback',
-      warning: `Could not auto-detect finite duration; using fallback duration (${fallback}s).`
+      warning: `Could not detect a finite animation duration from the HTML; using ${fallback}s. For best results, expose window.animationController.duration or window.ANIMATION_DURATION.`
     };
   }, fallbackSeconds);
 }

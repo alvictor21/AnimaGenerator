@@ -44,17 +44,35 @@ function isBlockedUrl(rawUrl, blockExternalNetwork) {
   return false;
 }
 
+const COMMON_LAUNCH_ARGS = [
+  '--no-sandbox',
+  '--disable-dev-shm-usage',
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding'
+];
+
+const GPU_LAUNCH_ARGS = [
+  '--headless=new',
+  '--use-gl=angle',
+  '--use-angle=d3d11',
+  '--enable-gpu-rasterization',
+  '--ignore-gpu-blocklist'
+];
+
 export async function launchIsolatedBrowser() {
-  return chromium.launch({
-    headless: true,
-    args: [
-      '--no-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding'
-    ]
-  });
+  try {
+    return await chromium.launch({
+      headless: true,
+      args: [...GPU_LAUNCH_ARGS, ...COMMON_LAUNCH_ARGS]
+    });
+  } catch (err) {
+    console.warn('[browser] GPU launch failed, falling back to default headless Chromium:', err.message);
+    return chromium.launch({
+      headless: true,
+      args: COMMON_LAUNCH_ARGS
+    });
+  }
 }
 
 export async function createIsolatedRenderPage(browser, { width, height, blockExternalNetwork = false }) {

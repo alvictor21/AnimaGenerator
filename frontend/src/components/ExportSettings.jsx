@@ -64,48 +64,9 @@ export default function ExportSettings({
         <input id="export-format" type="text" value="MP4 (H.264)" disabled readOnly />
       </div>
 
-      <div className="field">
-        <label>Duration</label>
-        <div className="segmented">
-          <button
-            type="button"
-            className={settings.durationMode === 'auto' ? 'active' : ''}
-            onClick={() => onChange({ ...settings, durationMode: 'auto' })}
-            disabled={isExporting}
-          >
-            Auto Detect
-          </button>
-          <button
-            type="button"
-            className={settings.durationMode === 'manual' ? 'active' : ''}
-            onClick={() => onChange({ ...settings, durationMode: 'manual' })}
-            disabled={isExporting}
-          >
-            Manual
-          </button>
-        </div>
-      </div>
-
-      {settings.durationMode === 'manual' ? (
-        <div className="field">
-          <label htmlFor="export-duration">Duration (seconds)</label>
-          <input
-            id="export-duration"
-            type="number"
-            min="0.5"
-            max="120"
-            step="0.5"
-            value={settings.duration}
-            onChange={(e) => onChange({ ...settings, duration: e.target.value })}
-            disabled={isExporting}
-          />
-        </div>
-      ) : (
-        <p className="help-text">
-          Reads <code>window.animationController.duration</code> or CSS/WAAPI timings, falling back to{' '}
-          {settings.fallbackDuration}s for infinite loops.
-        </p>
-      )}
+      <p className="help-text">
+        Duration is detected automatically from your HTML animation code.
+      </p>
 
       <div className="field">
         <label htmlFor="export-filename">Output Filename</label>

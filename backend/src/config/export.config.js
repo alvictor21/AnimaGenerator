@@ -21,7 +21,8 @@ export const EXPORT_CONFIG = {
     { label: '3840 × 2160 (4K)', width: 3840, height: 2160 }
   ],
   ALLOWED_FPS: [24, 30, 60],
-  ALLOWED_CAPTURE_MODES: ['deterministic', 'realtime'],
+  ALLOWED_CAPTURE_MODES: ['gpu-stream', 'deterministic', 'realtime'],
+  DEFAULT_CAPTURE_MODE: 'gpu-stream',
   JOB_TTL_MS: 60 * 60 * 1000 // 1 hour retention for completed exports
 };
 
@@ -37,10 +38,10 @@ export function validateExportPayload(body) {
     width,
     height,
     fps,
-    durationMode = 'manual',
+    durationMode = 'auto',
     duration,
     filename = 'animation',
-    captureMode = 'deterministic',
+    captureMode = EXPORT_CONFIG.DEFAULT_CAPTURE_MODE,
     blockExternalNetwork = false
   } = body;
 
@@ -92,9 +93,10 @@ export function validateExportPayload(body) {
   }
 
   if (!EXPORT_CONFIG.ALLOWED_CAPTURE_MODES.includes(captureMode)) {
-    errors.push('Invalid captureMode. Must be "deterministic" or "realtime".');
+    errors.push('Invalid captureMode. Must be "gpu-stream" or "deterministic".');
   }
 
+  const normalizedCaptureMode = captureMode === 'realtime' ? 'gpu-stream' : captureMode;
   const sanitizedFilename = sanitizeFilename(filename);
 
   return {
@@ -108,7 +110,7 @@ export function validateExportPayload(body) {
       durationMode,
       duration: parsedDuration,
       filename: sanitizedFilename,
-      captureMode,
+      captureMode: normalizedCaptureMode,
       blockExternalNetwork: Boolean(blockExternalNetwork)
     }
   };

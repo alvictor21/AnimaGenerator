@@ -1,5 +1,5 @@
 import { EXPORT_CONFIG } from '../config/export.config.js';
-import { createJobDirectories, getFileSize } from '../utils/file-manager.js';
+import { ensureBaseDirectories, getFileSize, getJobOutputPath } from '../utils/file-manager.js';
 import { cleanupJobAll, cleanupJobTemp } from '../utils/cleanup.js';
 import { launchIsolatedBrowser, createIsolatedRenderPage } from '../services/browser.service.js';
 import {
@@ -7,8 +7,12 @@ import {
   loadHtmlAndWaitForAssets,
   detectAnimationDuration
 } from '../services/rendering.service.js';
-import { captureFrames, ExportCancelledError } from '../services/frame-capture.service.js';
-import { encodeFramesToMp4, inspectMp4Metadata } from '../services/video-encoder.service.js';
+import {
+  streamGpuScreencastToEncoder,
+  streamDeterministicFramesToEncoder,
+  ExportCancelledError
+} from '../services/frame-capture.service.js';
+import { createMp4PipeEncoder, inspectMp4Metadata } from '../services/video-encoder.service.js';
 
 const MAX_CONCURRENT_JOBS = 2;
 const jobQueue = [];
@@ -43,6 +47,7 @@ async function runExportJob(job, html, abortController) {
   let browser = null;
   let context = null;
   let disposeRenderListeners = null;
+  let encoderStream = null;
 
   const updateJob = (patch) => {
     Object.assign(job, patch, { updatedAt: Date.now() });
@@ -53,27 +58,25 @@ async function runExportJob(job, html, abortController) {
 
     updateJob({
       status: 'rendering',
-      stage: 'Preparing isolated environment',
-      progress: 2
+      stage: 'Launching GPU Chromium',
+      progress: 4
     });
 
-    const { framesDir, outputPath } = await createJobDirectories(job.jobId);
-
-    updateJob({
-      stage: 'Launching Chromium',
-      progress: 5
-    });
+    await ensureBaseDirectories();
+    const outputPath = getJobOutputPath(job.jobId);
 
     browser = await launchIsolatedBrowser();
     if (signal.aborted) throw new ExportCancelledError();
 
-    const isolated = await createIsolatedRenderPage(browser, {
+    let effectiveMode = job.config.captureMode;
+
+    let isolated = await createIsolatedRenderPage(browser, {
       width: job.config.width,
       height: job.config.height,
       blockExternalNetwork: job.config.blockExternalNetwork
     });
     context = isolated.context;
-    const page = isolated.page;
+    let page = isolated.page;
 
     page.on('crash', () => {
       if (!signal.aborted) {
@@ -85,7 +88,7 @@ async function runExportJob(job, html, abortController) {
       });
     });
 
-    if (job.config.captureMode === 'deterministic') {
+    if (effectiveMode === 'deterministic') {
       await installDeterministicRuntime(page);
     }
 
@@ -94,10 +97,30 @@ async function runExportJob(job, html, abortController) {
       progress: 8
     });
 
-    const loaded = await loadHtmlAndWaitForAssets(page, html);
+    let loaded = await loadHtmlAndWaitForAssets(page, html);
     disposeRenderListeners = loaded.dispose;
 
     if (signal.aborted) throw new ExportCancelledError();
+
+    // Frame-driven canvas animations expose renderFrame(t); GPU stream does not advance their timeline reliably.
+    // Use deterministic capture so every output frame explicitly seeks to its timestamp.
+    if (effectiveMode === 'gpu-stream' && (loaded.diagnostics.hasAnimationController || loaded.diagnostics.hasRenderFrame)) {
+      effectiveMode = 'deterministic';
+      disposeRenderListeners();
+      disposeRenderListeners = null;
+      await context.close();
+
+      isolated = await createIsolatedRenderPage(browser, {
+        width: job.config.width,
+        height: job.config.height,
+        blockExternalNetwork: job.config.blockExternalNetwork
+      });
+      context = isolated.context;
+      page = isolated.page;
+      await installDeterministicRuntime(page);
+      loaded = await loadHtmlAndWaitForAssets(page, html);
+      disposeRenderListeners = loaded.dispose;
+    }
 
     let effectiveDuration = job.config.duration;
     let durationSource = 'manual';
@@ -111,11 +134,6 @@ async function runExportJob(job, html, abortController) {
       warning = detected.warning;
     }
 
-    if (job.config.captureMode === 'realtime') {
-      const rtNote = 'Real-time fallback mode: frame timing depends on system rendering speed.';
-      warning = warning ? `${warning} ${rtNote}` : rtNote;
-    }
-
     if (loaded.pageErrors.length > 0) {
       const errNote = `Page script error: ${loaded.pageErrors[0]}`;
       warning = warning ? `${warning} (${errNote})` : errNote;
@@ -123,34 +141,79 @@ async function runExportJob(job, html, abortController) {
 
     const totalFrames = Math.max(1, Math.round(effectiveDuration * job.config.fps));
 
+    encoderStream = await createMp4PipeEncoder({
+      outputPath,
+      fps: job.config.fps,
+      width: job.config.width,
+      height: job.config.height,
+      totalFrames,
+      signal,
+      onProgress: ({ encodedFrames, totalFrames: total, speed }) => {
+        const speedSuffix = speed ? ` (${speed})` : '';
+        updateJob({
+          encodingStatus: `${encodedFrames} / ${total} frames [${encoderStream?.encoder || 'h264'}]${speedSuffix}`
+        });
+      }
+    });
+
+    const pipelineLabel =
+      effectiveMode === 'gpu-stream'
+        ? `GPU Stream -> ${encoderStream.encoder}`
+        : `GPU Pipe -> ${encoderStream.encoder}`;
+
     updateJob({
       status: 'capturing',
-      stage: 'Capturing frames',
-      progress: 10,
+      stage: `Streaming (${pipelineLabel})`,
+      encodingStatus: `0 / ${totalFrames} frames [${encoderStream.encoder}]`,
+      progress: 12,
       totalFrames,
       framesProcessed: 0,
       warning
     });
 
-    await captureFrames({
-      page,
-      framesDir,
-      fps: job.config.fps,
-      durationSeconds: effectiveDuration,
-      captureMode: job.config.captureMode,
-      signal,
-      onProgress: ({ framesProcessed, totalFrames: total, estimatedRemainingSeconds }) => {
-        const captureProgress = 10 + (framesProcessed / total) * 70; // 10% -> 80%
-        updateJob({
-          framesProcessed,
-          totalFrames: total,
-          progress: Math.min(80, Math.round(captureProgress)),
-          estimatedRemainingSeconds
-        });
-      }
+    const onCaptureProgress = ({ framesProcessed, totalFrames: total, estimatedRemainingSeconds }) => {
+      const streamProgress = 12 + (framesProcessed / total) * 82; // 12% -> 94%
+      updateJob({
+        framesProcessed,
+        totalFrames: total,
+        progress: Math.min(94, Math.round(streamProgress)),
+        estimatedRemainingSeconds
+      });
+    };
+
+    if (effectiveMode === 'gpu-stream') {
+      await streamGpuScreencastToEncoder({
+        page,
+        context,
+        width: job.config.width,
+        height: job.config.height,
+        fps: job.config.fps,
+        durationSeconds: effectiveDuration,
+        encoderStream,
+        signal,
+        onProgress: onCaptureProgress
+      });
+    } else {
+      await streamDeterministicFramesToEncoder({
+        page,
+        context,
+        fps: job.config.fps,
+        durationSeconds: effectiveDuration,
+        encoderStream,
+        signal,
+        onProgress: onCaptureProgress
+      });
+    }
+
+    updateJob({
+      status: 'encoding',
+      stage: `Finalizing MP4 (${encoderStream.encoder})`,
+      progress: 96,
+      estimatedRemainingSeconds: null
     });
 
-    // Release browser resources before encoding so FFmpeg has full CPU/RAM
+    const encodeResult = await encoderStream.finish();
+
     if (disposeRenderListeners) {
       disposeRenderListeners();
       disposeRenderListeners = null;
@@ -164,34 +227,6 @@ async function runExportJob(job, html, abortController) {
       browser = null;
     }
 
-    if (signal.aborted) throw new ExportCancelledError();
-
-    updateJob({
-      status: 'encoding',
-      stage: 'Encoding MP4 (H.264)',
-      encodingStatus: `0 / ${totalFrames} frames`,
-      progress: 82,
-      estimatedRemainingSeconds: null
-    });
-
-    await encodeFramesToMp4({
-      framesDir,
-      outputPath,
-      fps: job.config.fps,
-      width: job.config.width,
-      height: job.config.height,
-      totalFrames,
-      signal,
-      onProgress: ({ encodedFrames, totalFrames: total, ratio, speed }) => {
-        const encodeProgress = 82 + ratio * 16; // 82% -> 98%
-        const speedSuffix = speed ? ` (${speed})` : '';
-        updateJob({
-          progress: Math.min(98, Math.round(encodeProgress)),
-          encodingStatus: `${encodedFrames} / ${total} frames${speedSuffix}`
-        });
-      }
-    });
-
     const fileSize = await getFileSize(outputPath);
     const probed = await inspectMp4Metadata(outputPath);
     await cleanupJobTemp(job.jobId);
@@ -199,7 +234,7 @@ async function runExportJob(job, html, abortController) {
     updateJob({
       status: 'completed',
       stage: 'Completed',
-      encodingStatus: 'Done',
+      encodingStatus: `Done (${encodeResult.encoderLabel})`,
       progress: 100,
       estimatedRemainingSeconds: 0,
       metadata: {
@@ -210,7 +245,9 @@ async function runExportJob(job, html, abortController) {
         durationSource,
         fileSize,
         codec: probed?.codec || 'h264',
-        captureMode: job.config.captureMode
+        encoder: encodeResult.encoder,
+        isGpuAccelerated: encodeResult.isGpu,
+        captureMode: effectiveMode
       }
     });
   } catch (err) {
@@ -226,6 +263,10 @@ async function runExportJob(job, html, abortController) {
     if (browser) {
       await browser.close().catch(() => {});
       browser = null;
+    }
+    if (encoderStream) {
+      await encoderStream.finish().catch(() => {});
+      encoderStream = null;
     }
 
     if (err instanceof ExportCancelledError || err?.name === 'ExportCancelledError' || signal.aborted) {
@@ -257,7 +298,6 @@ async function runExportJob(job, html, abortController) {
     if (browser) {
       await browser.close().catch(() => {});
     }
-    // Always remove temporary PNG frames directory
     await cleanupJobTemp(job.jobId);
   }
 }
