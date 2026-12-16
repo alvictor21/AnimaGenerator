@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import { resolveLocalUploadAsset } from '../utils/file-manager.js';
+
 export const DETERMINISTIC_INIT_SCRIPT = `
 (() => {
   if (window.__STUDIO_INSTALLED__) return;
@@ -220,21 +223,49 @@ export async function loadHtmlAndWaitForAssets(page, html, { assetTimeoutMs = 15
   };
   page.on('pageerror', onPageError);
 
-  // Serve user HTML through a virtual origin so addInitScript always executes cleanly before user scripts
-  await page.route(VIRTUAL_RENDER_URL, async (route) => {
+  const renderRouteHandler = async (route) => {
+    const requestUrl = route.request().url();
+    let parsed;
+    try {
+      parsed = new URL(requestUrl);
+    } catch {
+      await route.abort('failed');
+      return;
+    }
+
+    if (parsed.pathname === '/index.html') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html; charset=utf-8',
+        body: html
+      });
+      return;
+    }
+
+    const asset = await resolveLocalUploadAsset(parsed.pathname);
+    if (!asset) {
+      await route.abort('failed');
+      return;
+    }
+
+    const body = await fs.readFile(asset.filePath);
     await route.fulfill({
       status: 200,
-      contentType: 'text/html; charset=utf-8',
-      body: html
+      contentType: asset.contentType,
+      headers: {
+        'Access-Control-Allow-Origin': '*'
+      },
+      body
     });
-  });
+  };
+
+  // Serve user HTML and local uploaded assets through a virtual origin so addInitScript always executes cleanly before user scripts
+  await page.route('https://render.studio.local/**', renderRouteHandler);
 
   await page.goto(VIRTUAL_RENDER_URL, {
     waitUntil: 'load',
     timeout: 30000
   });
-
-  await page.unroute(VIRTUAL_RENDER_URL);
 
   // Wait for fonts and images using native timers (so virtual clock doesn't block asset loading)
   await page.evaluate(async (timeoutMs) => {
@@ -283,7 +314,10 @@ export async function loadHtmlAndWaitForAssets(page, html, { assetTimeoutMs = 15
   return {
     diagnostics,
     pageErrors,
-    dispose: () => page.off('pageerror', onPageError)
+    dispose: () => {
+      page.off('pageerror', onPageError);
+      page.unroute('https://render.studio.local/**', renderRouteHandler).catch(() => {});
+    }
   };
 }
 

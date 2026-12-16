@@ -10,6 +10,7 @@ export const EXPORT_CONFIG = {
   FRONTEND_ORIGIN: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
   TEMP_DIR: path.join(BACKEND_ROOT, 'temp'),
   EXPORTS_DIR: path.join(BACKEND_ROOT, 'exports'),
+  UPLOADS_DIR: path.join(BACKEND_ROOT, 'uploads'),
   MAX_HTML_BYTES: 5 * 1024 * 1024, // 5 MB
   MIN_DURATION_SECONDS: 0.5,
   MAX_DURATION_SECONDS: 120,

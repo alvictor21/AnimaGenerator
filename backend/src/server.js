@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import exportRoutes from './routes/export.routes.js';
+import uploadRoutes from './routes/upload.routes.js';
 import { EXPORT_CONFIG } from './config/export.config.js';
 import { ensureBaseDirectories } from './utils/file-manager.js';
 import { cleanupStaleArtifacts } from './utils/cleanup.js';
@@ -17,6 +18,7 @@ app.use(
 app.use(express.json({ limit: '6mb' }));
 
 app.use('/api', exportRoutes);
+app.use('/api', uploadRoutes);
 
 app.use((err, req, res, next) => {
   if (err?.type === 'entity.too.large') {
