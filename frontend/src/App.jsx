@@ -7,7 +7,12 @@ import ExportProgress from './components/ExportProgress.jsx';
 import VideoResult from './components/VideoResult.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import { DEFAULT_ANIMATION_HTML } from './data/exampleAnimations.js';
-import { fetchHealth } from './services/exportApi.js';
+import {
+  fetchHealth,
+  fetchUploadedFiles,
+  fetchUploadedHtml,
+  uploadHtmlFile
+} from './services/exportApi.js';
 import { useExport } from './hooks/useExport.js';
 
 export default function App() {
@@ -16,6 +21,7 @@ export default function App() {
   const [previewKey, setPreviewKey] = useState(1);
   const [backendStatus, setBackendStatus] = useState('checking');
   const [health, setHealth] = useState(null);
+  const [uploadedFiles, setUploadedFiles] = useState([]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const [exportSettings, setExportSettings] = useState({
@@ -31,6 +37,15 @@ export default function App() {
   const { job, isSubmitting, error, downloadUrl, startExport, cancelExport, resetExport } =
     useExport();
 
+  const refreshUploadedFiles = async () => {
+    try {
+      const data = await fetchUploadedFiles();
+      setUploadedFiles(Array.isArray(data.files) ? data.files : []);
+    } catch {
+      // Ignore if backend is temporarily unreachable
+    }
+  };
+
   useEffect(() => {
     let active = true;
     const check = async () => {
@@ -39,6 +54,10 @@ export default function App() {
         if (active) {
           setHealth(data);
           setBackendStatus('online');
+          const uploads = await fetchUploadedFiles().catch(() => ({ files: [] }));
+          if (active) {
+            setUploadedFiles(Array.isArray(uploads.files) ? uploads.files : []);
+          }
         }
       } catch {
         if (active) {
@@ -53,6 +72,29 @@ export default function App() {
       clearInterval(timer);
     };
   }, []);
+
+  const applyLoadedHtml = (filename, html) => {
+    setEditorCode(html);
+    setPreviewHtml(html);
+    setPreviewKey((k) => k + 1);
+    const baseName = filename.replace(/\.html?$/i, '').trim();
+    if (baseName) {
+      setExportSettings((prev) => ({ ...prev, filename: baseName }));
+    }
+  };
+
+  const handleUploadHtml = async ({ filename, html }) => {
+    const saved = await uploadHtmlFile({ filename, html });
+    applyLoadedHtml(saved.filename, saved.html);
+    await refreshUploadedFiles();
+    return saved;
+  };
+
+  const handleLoadSavedUpload = async (filename) => {
+    const loaded = await fetchUploadedHtml(filename);
+    applyLoadedHtml(loaded.filename, loaded.html);
+    return loaded;
+  };
 
   const handleRunPreview = () => {
     setPreviewHtml(editorCode);
@@ -104,6 +146,10 @@ export default function App() {
           onClear={handleClear}
           onLoadExample={handleLoadExample}
           onRunPreview={handleRunPreview}
+          uploadedFiles={uploadedFiles}
+          onUploadHtml={handleUploadHtml}
+          onLoadSavedUpload={handleLoadSavedUpload}
+          backendOnline={backendStatus === 'online'}
         />
 
         <LivePreview

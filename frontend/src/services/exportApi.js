@@ -42,3 +42,29 @@ export async function cancelExportJob(jobId) {
 export function getExportDownloadUrl(jobId) {
   return `${API_BASE}/export/${encodeURIComponent(jobId)}/download`;
 }
+
+export async function uploadHtmlFile({ filename, html }) {
+  const res = await fetch(`${API_BASE}/uploads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, html })
+  });
+  return parseJsonResponse(res);
+}
+
+export async function fetchUploadedFiles() {
+  const res = await fetch(`${API_BASE}/uploads`);
+  return parseJsonResponse(res);
+}
+
+export async function fetchUploadedHtml(filename) {
+  const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(filename)}`);
+  return parseJsonResponse(res);
+}
+
+export async function deleteUploadedHtml(filename) {
+  const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(filename)}`, {
+    method: 'DELETE'
+  });
+  return parseJsonResponse(res);
+}

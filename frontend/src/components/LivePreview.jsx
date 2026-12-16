@@ -1,8 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-function injectPreviewErrorTrap(html) {
+function injectPreviewHelpers(html) {
   if (!html || !html.trim()) return '';
-  const errorTrapScript = `<script>
+  const hasBaseTag = /<base\b/i.test(html);
+  const assetsBaseHref =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/uploads/assets/` : '/api/uploads/assets/';
+  const baseTag = hasBaseTag ? '' : `<base href="${assetsBaseHref}">\n`;
+
+  const errorTrapScript = `${baseTag}<script>
 window.addEventListener('error', function(e) {
   try {
     window.parent.postMessage({ type: 'studio-preview-error', message: e.message || 'Runtime error in HTML' }, '*');
@@ -64,7 +69,7 @@ export default function LivePreview({ html, width, height, previewKey, onRefresh
   const scaledWidth = Math.round(width * scale);
   const scaledHeight = Math.round(height * scale);
 
-  const srcDoc = useMemo(() => injectPreviewErrorTrap(html), [html]);
+  const srcDoc = useMemo(() => injectPreviewHelpers(html), [html]);
 
   return (
     <section className="panel">
