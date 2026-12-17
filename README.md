@@ -2,7 +2,9 @@
 
 **By alvictor21 A.K.A Adnan Alvictor**
 
-> **Open Source** — Dibuat untuk membantu teman-teman mahasiswa yang sedang menghadapi tugas mepet membuat video penjelasan berbentuk animasi (motion graphic / infografis), tetapi belum menguasai software animator seperti Adobe After Effects, Blender, Adobe Animate, dan sejenisnya.
+> **Open Source** — Dibuat untuk membantu teman-teman mahasiswa yang sedang menghadapi tugas dengan tenggat waktu yang terbatas, khususnya dalam pembuatan video penjelasan berbentuk animasi (motion graphic / infografis), tetapi belum memiliki keterampilan dalam menggunakan software animasi profesional seperti Adobe After Effects, Blender, Adobe Animate, dan sejenisnya. Tools ini dirancang agar siapa pun dapat membuat video animasi edukatif yang menarik, informatif, dan kreatif tanpa harus memiliki pengalaman mendalam di bidang animasi.
+
+Tools ini memanfaatkan AI untuk menghasilkan dan mengekspor animasi berbasis kode HTML, sehingga proses pembuatan animasi menjadi lebih praktis, efisien, dan hemat penggunaan token maupun kuota AI dibandingkan metode generasi video konvensional. Dengan pendekatan ini, pengguna awam dapat lebih mudah memahami dan memanfaatkan AI untuk kebutuhan kreatif tanpa harus memiliki kemampuan pemrograman yang tinggi. Selain itu, karena bersifat open source, tools ini dapat dikembangkan, dimodifikasi, dan digunakan secara bebas oleh siapa saja.
 
 ---
 
