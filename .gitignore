@@ -8,5 +8,7 @@ backend/temp/*
 !backend/temp/.gitkeep
 backend/exports/*
 !backend/exports/.gitkeep
+backend/uploads/*
+!backend/uploads/.gitkeep
 .DS_Store
 Thumbs.db

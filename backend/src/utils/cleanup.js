@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { EXPORT_CONFIG } from '../config/export.config.js';
-import { getJobTempDir, getJobOutputPath } from './file-manager.js';
+import { getJobTempDir, getJobOutputPath, getImageOutputPath } from './file-manager.js';
 
 export async function cleanupJobTemp(jobId) {
   try {
@@ -18,6 +18,15 @@ export async function cleanupJobExport(jobId) {
     await fs.rm(outputPath, { force: true });
   } catch (err) {
     console.error(`[cleanup] Failed to remove export file for job ${jobId}:`, err.message);
+  }
+}
+
+export async function cleanupImageExport(imageId, format = 'png') {
+  try {
+    const outputPath = getImageOutputPath(imageId, format);
+    await fs.rm(outputPath, { force: true });
+  } catch (err) {
+    console.error(`[cleanup] Failed to remove image export file ${imageId}:`, err.message);
   }
 }
 

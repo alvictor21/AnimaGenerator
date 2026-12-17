@@ -1,13 +1,23 @@
 import fs from 'node:fs/promises';
 import { v4 as uuidv4 } from 'uuid';
-import { EXPORT_CONFIG, validateExportPayload } from '../config/export.config.js';
-import { assertSafeJobId, getJobOutputPath } from '../utils/file-manager.js';
-import { cleanupJobAll } from '../utils/cleanup.js';
+import {
+  EXPORT_CONFIG,
+  validateExportPayload,
+  validateImageExportPayload
+} from '../config/export.config.js';
+import {
+  assertSafeJobId,
+  getImageOutputPath,
+  getJobOutputPath
+} from '../utils/file-manager.js';
+import { cleanupImageExport, cleanupJobAll } from '../utils/cleanup.js';
 import { checkPlaywrightReady } from '../services/browser.service.js';
 import { resolveBestEncoder, resolveFfmpeg } from '../services/video-encoder.service.js';
+import { renderHtmlToImage } from '../services/image-export.service.js';
 import { enqueueExportJob } from '../workers/export.worker.js';
 
 const jobs = new Map();
+const imageJobs = new Map();
 const abortControllers = new Map();
 
 function pruneExpiredJobs() {
@@ -19,6 +29,12 @@ function pruneExpiredJobs() {
         abortControllers.delete(id);
         cleanupJobAll(id).catch(() => {});
       }
+    }
+  }
+  for (const [id, imgJob] of imageJobs.entries()) {
+    if (now - imgJob.updatedAt > EXPORT_CONFIG.JOB_TTL_MS) {
+      imageJobs.delete(id);
+      cleanupImageExport(id, imgJob.config?.format).catch(() => {});
     }
   }
 }
@@ -184,4 +200,91 @@ export async function cancelExport(req, res) {
   }
 
   return res.json(job);
+}
+
+export async function exportImage(req, res) {
+  pruneExpiredJobs();
+
+  const validation = validateImageExportPayload(req.body);
+  if (!validation.valid) {
+    return res.status(400).json({
+      error: 'Validation failed',
+      details: validation.errors
+    });
+  }
+
+  const playwrightReady = await checkPlaywrightReady();
+  if (!playwrightReady) {
+    return res.status(503).json({
+      error: 'Playwright Chromium is not available on this server.'
+    });
+  }
+
+  const imageId = uuidv4();
+  const { html, ...config } = validation.data;
+  const outputPath = getImageOutputPath(imageId, config.format);
+
+  try {
+    const result = await renderHtmlToImage({
+      html,
+      width: config.width,
+      height: config.height,
+      format: config.format,
+      quality: config.quality,
+      blockExternalNetwork: config.blockExternalNetwork,
+      outputPath
+    });
+
+    const record = {
+      imageId,
+      status: 'completed',
+      warning: result.warning,
+      metadata: {
+        width: result.width,
+        height: result.height,
+        format: result.format,
+        fileSize: result.fileSize
+      },
+      config,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+
+    imageJobs.set(imageId, record);
+    return res.status(200).json(record);
+  } catch (err) {
+    await cleanupImageExport(imageId, config.format).catch(() => {});
+    return res.status(500).json({
+      error: err?.message || 'Failed to render HTML to image.'
+    });
+  }
+}
+
+export async function downloadImageExport(req, res) {
+  const { imageId } = req.params;
+  try {
+    assertSafeJobId(imageId);
+  } catch {
+    return res.status(400).json({ error: 'Invalid image export ID.' });
+  }
+
+  const imgJob = imageJobs.get(imageId);
+  if (!imgJob) {
+    return res.status(404).json({ error: 'Image export not found or expired.' });
+  }
+
+  const format = imgJob.config?.format === 'jpg' ? 'jpg' : 'png';
+  const outputPath = getImageOutputPath(imageId, format);
+  try {
+    await fs.access(outputPath);
+  } catch {
+    return res.status(404).json({ error: 'Exported image file is missing or expired.' });
+  }
+
+  const safeFilename = `${imgJob.config?.filename || 'image'}.${format}`;
+  const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+
+  res.setHeader('Content-Type', format === 'jpg' ? 'image/jpeg' : 'image/png');
+  res.setHeader('Content-Disposition', `${disposition}; filename="${safeFilename}"`);
+  return res.sendFile(outputPath);
 }

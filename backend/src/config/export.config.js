@@ -22,6 +22,7 @@ export const EXPORT_CONFIG = {
     { label: '3840 × 2160 (4K)', width: 3840, height: 2160 }
   ],
   ALLOWED_FPS: [24, 30, 60],
+  ALLOWED_IMAGE_FORMATS: ['png', 'jpg'],
   ALLOWED_CAPTURE_MODES: ['gpu-stream', 'deterministic', 'realtime'],
   DEFAULT_CAPTURE_MODE: 'gpu-stream',
   JOB_TTL_MS: 60 * 60 * 1000 // 1 hour retention for completed exports
@@ -117,12 +118,72 @@ export function validateExportPayload(body) {
   };
 }
 
-export function sanitizeFilename(rawName) {
-  if (typeof rawName !== 'string') return 'animation';
+export function sanitizeFilename(rawName, defaultName = 'animation') {
+  if (typeof rawName !== 'string') return defaultName;
   const base = rawName
-    .replace(/\.mp4$/i, '')
+    .replace(/\.(mp4|png|jpe?g)$/i, '')
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
-  return base || 'animation';
+  return base || defaultName;
+}
+
+export function validateImageExportPayload(body) {
+  const errors = [];
+
+  if (!body || typeof body !== 'object') {
+    return { valid: false, errors: ['Request body must be a JSON object.'] };
+  }
+
+  const {
+    html,
+    width = 1920,
+    height = 1080,
+    format = 'png',
+    quality = 92,
+    filename = 'image',
+    blockExternalNetwork = false
+  } = body;
+
+  if (typeof html !== 'string' || html.trim().length === 0) {
+    errors.push('HTML source is required and cannot be empty.');
+  } else if (Buffer.byteLength(html, 'utf8') > EXPORT_CONFIG.MAX_HTML_BYTES) {
+    errors.push(`HTML source exceeds maximum size of ${EXPORT_CONFIG.MAX_HTML_BYTES / (1024 * 1024)} MB.`);
+  }
+
+  const parsedWidth = Number(width);
+  const parsedHeight = Number(height);
+  const resolutionMatch = EXPORT_CONFIG.ALLOWED_RESOLUTIONS.find(
+    (res) => res.width === parsedWidth && res.height === parsedHeight
+  );
+  if (!resolutionMatch) {
+    errors.push('Invalid resolution. Supported resolutions: 1280x720, 1920x1080, 2560x1440, 3840x2160.');
+  }
+
+  const rawFormat = typeof format === 'string' ? format.trim().toLowerCase() : '';
+  const normalizedFormat = rawFormat === 'jpeg' ? 'jpg' : rawFormat;
+  if (!EXPORT_CONFIG.ALLOWED_IMAGE_FORMATS.includes(normalizedFormat)) {
+    errors.push('Invalid image format. Supported formats: png, jpg.');
+  }
+
+  const parsedQuality = Number(quality);
+  if (!Number.isFinite(parsedQuality) || parsedQuality < 1 || parsedQuality > 100) {
+    errors.push('Invalid quality. Must be a number between 1 and 100.');
+  }
+
+  const sanitizedFilename = sanitizeFilename(filename, 'image');
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    data: {
+      html,
+      width: parsedWidth,
+      height: parsedHeight,
+      format: normalizedFormat,
+      quality: Math.round(parsedQuality),
+      filename: sanitizedFilename,
+      blockExternalNetwork: Boolean(blockExternalNetwork)
+    }
+  };
 }

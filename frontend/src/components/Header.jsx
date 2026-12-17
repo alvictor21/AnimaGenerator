@@ -23,7 +23,12 @@ export default function Header({ backendStatus, activeExportStatus, onOpenSettin
             <polygon points="5 3 19 12 5 21 5 3" />
           </svg>
         </div>
-        <span className="header-title">HTML Animation Studio</span>
+        <div className="header-brand-text">
+          <span className="header-title">Anigent</span>
+          <span className="header-subtitle">
+            Animation Generator Agent <span className="header-divider">|</span> by alvictor21 a.k.a Adnan Alvictor
+          </span>
+        </div>
       </div>
 
       <div className="header-right">

@@ -22,6 +22,12 @@ export function getJobOutputPath(jobId) {
   return path.join(EXPORT_CONFIG.EXPORTS_DIR, `${jobId}.mp4`);
 }
 
+export function getImageOutputPath(jobId, format = 'png') {
+  assertSafeJobId(jobId);
+  const ext = format === 'jpg' ? 'jpg' : 'png';
+  return path.join(EXPORT_CONFIG.EXPORTS_DIR, `${jobId}.${ext}`);
+}
+
 export async function createJobDirectories(jobId) {
   const tempDir = getJobTempDir(jobId);
   const framesDir = getJobFramesDir(jobId);

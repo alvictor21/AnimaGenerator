@@ -43,6 +43,19 @@ export function getExportDownloadUrl(jobId) {
   return `${API_BASE}/export/${encodeURIComponent(jobId)}/download`;
 }
 
+export async function exportImage(payload) {
+  const res = await fetch(`${API_BASE}/export/image`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  return parseJsonResponse(res);
+}
+
+export function getImageExportDownloadUrl(imageId) {
+  return `${API_BASE}/export/image/${encodeURIComponent(imageId)}/download`;
+}
+
 export async function uploadHtmlFile({ filename, html }) {
   const res = await fetch(`${API_BASE}/uploads`, {
     method: 'POST',

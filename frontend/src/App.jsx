@@ -5,6 +5,8 @@ import LivePreview from './components/LivePreview.jsx';
 import ExportSettings from './components/ExportSettings.jsx';
 import ExportProgress from './components/ExportProgress.jsx';
 import VideoResult from './components/VideoResult.jsx';
+import ImageExportSettings from './components/ImageExportSettings.jsx';
+import ImageResult from './components/ImageResult.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import { DEFAULT_ANIMATION_HTML } from './data/exampleAnimations.js';
 import {
@@ -14,6 +16,7 @@ import {
   uploadHtmlFile
 } from './services/exportApi.js';
 import { useExport } from './hooks/useExport.js';
+import { useImageExport } from './hooks/useImageExport.js';
 
 export default function App() {
   const [editorCode, setEditorCode] = useState(DEFAULT_ANIMATION_HTML);
@@ -23,6 +26,7 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [exportTab, setExportTab] = useState('video');
 
   const [exportSettings, setExportSettings] = useState({
     width: 1920,
@@ -34,8 +38,24 @@ export default function App() {
     blockExternalNetwork: false
   });
 
+  const [imageSettings, setImageSettings] = useState({
+    width: 1920,
+    height: 1080,
+    format: 'png',
+    quality: 92,
+    filename: 'image'
+  });
+
   const { job, isSubmitting, error, downloadUrl, startExport, cancelExport, resetExport } =
     useExport();
+  const {
+    imageResult,
+    isExportingImage,
+    imageError,
+    imageDownloadUrl,
+    startImageExport,
+    resetImageExport
+  } = useImageExport();
 
   const refreshUploadedFiles = async () => {
     try {
@@ -80,6 +100,7 @@ export default function App() {
     const baseName = filename.replace(/\.html?$/i, '').trim();
     if (baseName) {
       setExportSettings((prev) => ({ ...prev, filename: baseName }));
+      setImageSettings((prev) => ({ ...prev, filename: baseName }));
     }
   };
 
@@ -127,15 +148,30 @@ export default function App() {
     });
   };
 
+  const handleImageExport = () => {
+    startImageExport({
+      html: editorCode,
+      width: imageSettings.width,
+      height: imageSettings.height,
+      format: imageSettings.format,
+      quality: imageSettings.quality,
+      filename: imageSettings.filename,
+      blockExternalNetwork: exportSettings.blockExternalNetwork
+    });
+  };
+
   const isExporting =
     isSubmitting ||
     Boolean(job && ['queued', 'rendering', 'capturing', 'encoding'].includes(job.status));
+
+  const previewWidth = exportTab === 'image' ? imageSettings.width : exportSettings.width;
+  const previewHeight = exportTab === 'image' ? imageSettings.height : exportSettings.height;
 
   return (
     <div className="app-shell">
       <Header
         backendStatus={backendStatus}
-        activeExportStatus={job?.status}
+        activeExportStatus={isExportingImage ? 'rendering' : job?.status}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
@@ -154,8 +190,8 @@ export default function App() {
 
         <LivePreview
           html={previewHtml}
-          width={exportSettings.width}
-          height={exportSettings.height}
+          width={previewWidth}
+          height={previewHeight}
           previewKey={previewKey}
           onRefresh={() => setPreviewKey((k) => k + 1)}
         />
@@ -164,22 +200,64 @@ export default function App() {
           <div className="panel-header">
             <span className="panel-title">Export</span>
           </div>
+          <div className="sidebar-tabs" role="tablist" aria-label="Export mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={exportTab === 'video'}
+              className={`sidebar-tab ${exportTab === 'video' ? 'active' : ''}`}
+              onClick={() => setExportTab('video')}
+            >
+              Video
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={exportTab === 'image'}
+              className={`sidebar-tab ${exportTab === 'image' ? 'active' : ''}`}
+              onClick={() => setExportTab('image')}
+            >
+              Image
+            </button>
+          </div>
           <div className="sidebar-scroll">
-            <ExportSettings
-              settings={exportSettings}
-              onChange={setExportSettings}
-              onExport={handleExport}
-              disabled={!editorCode.trim() || backendStatus !== 'online'}
-              isExporting={isExporting}
-            />
+            {exportTab === 'video' ? (
+              <>
+                <ExportSettings
+                  settings={exportSettings}
+                  onChange={setExportSettings}
+                  onExport={handleExport}
+                  disabled={!editorCode.trim() || backendStatus !== 'online'}
+                  isExporting={isExporting}
+                />
 
-            <ExportProgress job={job} error={error} onCancel={cancelExport} />
+                <ExportProgress job={job} error={error} onCancel={cancelExport} />
 
-            <VideoResult
-              job={job}
-              downloadUrl={downloadUrl}
-              onExportAgain={resetExport}
-            />
+                <VideoResult
+                  job={job}
+                  downloadUrl={downloadUrl}
+                  onExportAgain={resetExport}
+                />
+              </>
+            ) : (
+              <>
+                <ImageExportSettings
+                  settings={imageSettings}
+                  onChange={setImageSettings}
+                  onExport={handleImageExport}
+                  disabled={!editorCode.trim() || backendStatus !== 'online'}
+                  isExporting={isExportingImage}
+                />
+
+                <ImageResult
+                  result={imageResult}
+                  isExporting={isExportingImage}
+                  error={imageError}
+                  downloadUrl={imageDownloadUrl}
+                  onExportAgain={resetImageExport}
+                />
+              </>
+            )}
           </div>
         </aside>
       </main>
